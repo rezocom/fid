@@ -32,6 +32,19 @@
   .chiffre span { font-size:.8rem; color:var(--gris); }
   .exemple { margin-top:12px; background:#e2e8f0; color:#0f172a; border-radius:16px 16px 16px 4px; padding:12px 14px; font-size:.95rem; line-height:1.4; white-space:pre-wrap; }
   .aide { font-size:.85rem; color:var(--gris); margin-top:6px; line-height:1.4; }
+  /* Statistiques */
+  .stats { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; }
+  .stats .chiffre b { font-size:1.35rem; }
+  .stats .chiffre small { display:block; font-size:.75rem; color:var(--gris); margin-top:2px; }
+  .historique { list-style:none; margin:12px 0 0; padding:0; }
+  .historique li { border-top:1px solid #334155; padding:12px 0; }
+  .historique .entete { display:flex; justify-content:space-between; gap:8px; font-size:.85rem; color:var(--gris); }
+  .historique .cible { color:var(--texte); font-weight:600; }
+  .historique .texte { margin:6px 0 8px; font-size:.92rem; line-height:1.35; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .historique .compteurs { display:flex; flex-wrap:wrap; gap:6px; }
+  .pastille { font-size:.78rem; font-weight:700; padding:4px 8px; border-radius:999px; background:#0f172a; color:var(--texte); }
+  .pastille.vert { color:var(--vert); } .pastille.rouge { color:#fca5a5; } .pastille.bleu { color:var(--accent); }
+  .vide { color:var(--gris); font-size:.9rem; margin:10px 0 0; }
   .en-console #btn-deco { display:none !important; }
   [hidden] { display:none !important; }
 </style>
@@ -72,6 +85,20 @@
       <div class="msg" id="msg-envoi"></div>
     </div>
 
+
+    <div class="carte" id="carte-stats">
+      <label>📊 Statistiques des campagnes</label>
+      <div class="stats">
+        <div class="chiffre"><b id="st-mois">–</b><span>SMS ce mois-ci</span><small id="st-mois-camp"></small></div>
+        <div class="chiffre"><b id="st-cout-mois">–</b><span>coût ce mois-ci</span><small>à 0,05 € le SMS</small></div>
+        <div class="chiffre"><b id="st-total">–</b><span>SMS depuis le début</span><small id="st-total-camp"></small></div>
+        <div class="chiffre"><b id="st-cout">–</b><span>coût depuis le début</span><small id="st-erreurs"></small></div>
+      </div>
+      <ul class="historique" id="historique"></ul>
+      <p class="vide" id="historique-vide" hidden>Aucune campagne envoyée pour l’instant.</p>
+      <div class="msg" id="msg-stats"></div>
+    </div>
+
     <div class="carte">
       <label for="tel-stop">Un client a répondu STOP</label>
       <input id="tel-stop" type="tel" inputmode="tel" placeholder="06 12 34 56 78">
@@ -84,7 +111,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script>
   // ⚠️ Mêmes valeurs que dans comptoir.html (Supabase > Project Settings > API)
-    const SUPABASE_URL = 'https://natyctafwhxgqvhvqmxh.supabase.co';
+  const SUPABASE_URL = 'https://natyctafwhxgqvhvqmxh.supabase.co';
   const SUPABASE_ANON_KEY = 'sb_publishable_DWrhrtj7ibxprp5_mG776w_Pu7QTPy0';
   const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 
@@ -158,9 +185,57 @@
     minuterie = setTimeout(() => apercu(false), 500);
   }
 
+
+  // ====== STATISTIQUES ======
+  const PRIX_SMS = 0.05;   // € HT par SMS, pour l'estimation du coût
+  const euros = n => (n * PRIX_SMS).toLocaleString('fr-FR', { style:'currency', currency:'EUR' });
+  const nb = n => Number(n || 0).toLocaleString('fr-FR');
+  const pluriel = (n, mot) => nb(n) + ' ' + mot + (n > 1 && !mot.endsWith('S') ? 's' : '');
+  let idCommercant = null;
+
+  async function chargerStats() {
+    try {
+      if (!idCommercant) {
+        const { data } = await sb.rpc('mon_commercant');
+        if (!data) return;
+        idCommercant = data.id;
+      }
+      const { data, error } = await sb.rpc('campagnes_stats', { p_commercant: idCommercant });
+      if (error || !data) return message('msg-stats', 'Statistiques indisponibles pour le moment.', 'erreur');
+      const t = data.totaux;
+      $('st-mois').textContent = nb(t.credits_mois);
+      $('st-mois-camp').textContent = pluriel(t.campagnes_mois, 'campagne');
+      $('st-cout-mois').textContent = euros(t.credits_mois);
+      $('st-total').textContent = nb(t.credits);
+      $('st-total-camp').textContent = pluriel(t.campagnes, 'campagne');
+      $('st-cout').textContent = euros(t.credits);
+      $('st-erreurs').textContent = t.erreurs ? pluriel(t.erreurs, 'échec') : 'aucun échec';
+      const ul = $('historique');
+      ul.innerHTML = '';
+      $('historique-vide').hidden = data.campagnes.length > 0;
+      data.campagnes.forEach(c => {
+        const li = document.createElement('li');
+        const date = new Date(c.cree_le).toLocaleString('fr-FR', { timeZone:'Europe/Paris', day:'2-digit', month:'2-digit', year:'2-digit', hour:'2-digit', minute:'2-digit' });
+        li.innerHTML = '<div class="entete"><span class="cible"></span><span class="date"></span></div><div class="texte"></div><div class="compteurs"></div>';
+        li.querySelector('.cible').textContent = c.lieu ? nomLieu(c.lieu) : 'Tout le fichier';
+        li.querySelector('.date').textContent = date.replace(' ', ' à ');
+        li.querySelector('.texte').textContent = c.message;
+        const p = li.querySelector('.compteurs');
+        const pastille = (texte, cls, titre) => { const s = document.createElement('span'); s.className = 'pastille ' + cls; s.textContent = texte; if (titre) s.title = titre; p.appendChild(s); };
+        pastille(pluriel(c.destinataires, 'destinataire'), '');
+        pastille('✅ ' + nb(c.envoyes) + ' envoyé' + (c.envoyes > 1 ? 's' : ''), 'vert');
+        if (c.erreurs) pastille('⚠️ ' + pluriel(c.erreurs, 'échec'), 'rouge', c.detail_erreur || '');
+        pastille((c.estime ? '≈ ' : '') + pluriel(c.credits, 'SMS') + ' · ' + euros(c.credits), 'bleu', c.estime ? 'Estimation : campagne envoyée avant le suivi des SMS longs' : '');
+        ul.appendChild(li);
+      });
+      message('msg-stats', '');
+    } catch (e) { message('msg-stats', 'Statistiques indisponibles (connexion).', 'erreur'); }
+  }
+
   async function ouvrir() {
     $('ecran-connexion').hidden = true;
     $('ecran-campagnes').hidden = false;
+    chargerStats();
     await apercu(true);
   }
 
@@ -193,8 +268,10 @@
       if (!r.ok) return message('msg-envoi', r.erreur, 'erreur');
       message('msg-envoi', '✅ ' + r.envoyes + ' SMS envoyés' + (r.erreurs ? ', ' + r.erreurs + ' en erreur (' + r.detail + ')' : '') + '.', r.erreurs ? 'erreur' : 'ok');
       $('message').value = '';
+      chargerStats();
     } catch (e) {
       message('msg-envoi', 'Connexion perdue pendant l’envoi : vérifie l’historique des campagnes avant de renvoyer.', 'erreur');
+      setTimeout(chargerStats, 3000);
     }
   };
 
