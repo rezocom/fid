@@ -44,6 +44,12 @@
   .historique .compteurs { display:flex; flex-wrap:wrap; gap:6px; }
   .pastille { font-size:.78rem; font-weight:700; padding:4px 8px; border-radius:999px; background:#0f172a; color:var(--texte); }
   .pastille.vert { color:var(--vert); } .pastille.rouge { color:#fca5a5; } .pastille.bleu { color:var(--accent); }
+  .solde-brevo { display:flex; align-items:center; justify-content:space-between; gap:10px; background:#0f172a; border-radius:10px; padding:12px 14px; margin-bottom:8px; border:2px solid transparent; }
+  .solde-brevo b { font-size:1.5rem; color:var(--vert); }
+  .solde-brevo span { font-size:.85rem; color:var(--gris); }
+  .solde-brevo.alerte { border-color:var(--rouge); }
+  .solde-brevo.alerte b { color:#fca5a5; }
+  .solde-brevo a { color:var(--accent); font-size:.8rem; }
   .vide { color:var(--gris); font-size:.9rem; margin:10px 0 0; }
   .en-console #btn-deco { display:none !important; }
   [hidden] { display:none !important; }
@@ -88,6 +94,11 @@
 
     <div class="carte" id="carte-stats">
       <label>📊 Statistiques des campagnes</label>
+      <div class="solde-brevo" id="solde-brevo" hidden>
+        <div><span>Crédits SMS restants sur Brevo</span><br><a href="https://app.brevo.com/" target="_blank" rel="noopener">Recharger</a></div>
+        <b id="solde-valeur">–</b>
+      </div>
+      <div class="msg erreur" id="solde-message" hidden></div>
       <div class="stats">
         <div class="chiffre"><b id="st-mois">–</b><span>SMS ce mois-ci</span><small id="st-mois-camp"></small></div>
         <div class="chiffre"><b id="st-cout-mois">–</b><span>coût ce mois-ci</span><small>à 0,05 € le SMS</small></div>
@@ -173,7 +184,7 @@
       $('exemple').textContent = r.exemple;
       $('btn-envoyer').disabled = !(avecMessage && r.destinataires > 0 && r.creneau.ok);
       if (!r.mentionStop) message('msg-envoi', 'Mention STOP non renseignée pour ce commerçant : envoi impossible.', 'erreur');
-      else message('msg-envoi', '');
+      else { message('msg-envoi', ''); if (avecMessage) verifierSolde(); }
       return true;
     } catch (e) {
       message('msg-envoi', 'Pas de connexion internet.', 'erreur');
@@ -192,6 +203,33 @@
   const nb = n => Number(n || 0).toLocaleString('fr-FR');
   const pluriel = (n, mot) => nb(n) + ' ' + mot + (n > 1 && !mot.endsWith('S') ? 's' : '');
   let idCommercant = null;
+
+  let soldeBrevo = null;
+  async function chargerSolde() {
+    try {
+      const r = await api({ action: 'creditsBrevo' });
+      if (!r.ok || !r.visible) { $('solde-brevo').hidden = true; return; }
+      $('solde-brevo').hidden = false;
+      if (r.credits === null || r.credits === undefined) {
+        soldeBrevo = null; $('solde-valeur').textContent = '?';
+        $('solde-message').hidden = false; $('solde-message').textContent = r.erreur || '';
+      } else {
+        soldeBrevo = r.credits;
+        $('solde-valeur').textContent = nb(r.credits);
+        $('solde-brevo').classList.toggle('alerte', !!r.alerte);
+        $('solde-message').hidden = !r.alerte;
+        $('solde-message').textContent = r.alerte ? '⚠️ Solde bas : pense à recharger tes crédits SMS sur Brevo.' : '';
+      }
+      verifierSolde();
+    } catch (e) { /* le solde est un bonus : on n'affiche rien si l'appel échoue */ }
+  }
+  // La campagne en préparation dépasse-t-elle le solde Brevo ?
+  function verifierSolde() {
+    if (soldeBrevo === null || !dernierApercu || !dernierApercu.credits) return;
+    if (dernierApercu.credits > soldeBrevo) {
+      message('msg-envoi', '⚠️ Cette campagne demande ' + nb(dernierApercu.credits) + ' SMS mais il ne reste que ' + nb(soldeBrevo) + ' crédits Brevo : une partie ne partira pas.', 'erreur');
+    } else if (/crédits Brevo/.test($('msg-envoi').textContent)) message('msg-envoi', '');
+  }
 
   async function chargerStats() {
     try {
@@ -236,6 +274,7 @@
     $('ecran-connexion').hidden = true;
     $('ecran-campagnes').hidden = false;
     chargerStats();
+    chargerSolde();
     await apercu(true);
   }
 
@@ -269,6 +308,7 @@
       message('msg-envoi', '✅ ' + r.envoyes + ' SMS envoyés' + (r.erreurs ? ', ' + r.erreurs + ' en erreur (' + r.detail + ')' : '') + '.', r.erreurs ? 'erreur' : 'ok');
       $('message').value = '';
       chargerStats();
+      chargerSolde();
     } catch (e) {
       message('msg-envoi', 'Connexion perdue pendant l’envoi : vérifie l’historique des campagnes avant de renvoyer.', 'erreur');
       setTimeout(chargerStats, 3000);
